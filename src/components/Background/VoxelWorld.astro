@@ -2,401 +2,310 @@
 <div class="world-hint" aria-hidden="true">
   <span class="world-hint-label">WORLD 01</span>
   <span class="world-phase" data-world-phase>DAY</span>
-  <span>WASD / ARROWS <i></i> + / - ZOOM</span>
+  <span>DRAG <i></i> SCROLL <i></i> CLICK BUILD</span>
 </div>
 
 <script is:inline>
-  (function () {
-    var canvas = document.querySelector("canvas[data-voxel-world]");
-    if (!canvas) return;
-
-    var ctx = canvas.getContext("2d");
+  (() => {
+    const canvas = document.querySelector("canvas[data-voxel-world]");
+    const ctx = canvas && canvas.getContext("2d");
     if (!ctx) return;
 
-    var size = 18;
-    var center = (size - 1) / 2;
-    var columns = [];
-    var animals = [
-      { x: 12.2, z: 8.5, radius: 1.45, speed: 0.42, phase: 0, colors: { top: "#e7b56e", left: "#b87b43", right: "#8b592f" } },
-      { x: 6.2, z: 11.8, radius: 1.1, speed: 0.34, phase: 2.6, colors: { top: "#d9d4c8", left: "#aaa59a", right: "#817c73" } },
-    ];
-    var view = { width: 0, height: 0, dpr: 1, scale: 24 };
-    var camera = { yaw: -0.58, pitch: 0.48, zoom: 1 };
-    var pointer = { down: false, moved: false, x: 0, y: 0, lastX: 0, lastY: 0 };
-    var hover = null;
-    var phase = 0.22;
-    var elapsed = 0;
-    var frame = 0;
-    var reducedMotion = window.matchMedia &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    var phaseLabel = document.querySelector("[data-world-phase]");
-    var cycleDuration = 90000;
-    var dark = document.documentElement.dataset.mode === "dark" ||
-      (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    /* ---------------- config ---------------- */
+    const SIZE = 22, HALF = SIZE / 2, WATER = 2, MAX_H = 9, CYCLE = 120000;
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const dark = document.documentElement.dataset.mode === "dark" ||
+      matchMedia("(prefers-color-scheme: dark)").matches;
+    const EDGE = dark ? "rgba(2,10,18,.4)" : "rgba(20,40,40,.22)";
+    const label = document.querySelector("[data-world-phase]");
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-    var palette = {
-      grass: { top: "#8cae67", left: "#5b7945", right: "#466338" },
-      dirt: { top: "#956e4c", left: "#6d4c35", right: "#533827" },
-      stone: { top: "#788385", left: "#596365", right: "#414a4c" },
-      sand: { top: "#d5ba7c", left: "#ad9059", right: "#8d7346" },
-      water: { top: "#5eafbd", left: "#3e7e91", right: "#2d6073" },
-      trunk: { top: "#a6784b", left: "#795435", right: "#5f402a" },
-      leaves: { top: "#70965b", left: "#4b7041", right: "#365936" },
+    const RGB = {
+      grass: [118, 168, 88], dirt: [126, 90, 58], sand: [216, 192, 132], stone: [124, 130, 134],
+      snow: [238, 242, 246], water: [64, 148, 186], trunk: [108, 76, 46], leaf: [82, 138, 72],
+      leafDark: [58, 104, 56], fur1: [226, 176, 108], fur2: [214, 208, 198],
+    };
+    const SUBSOIL = { grass: "dirt", snow: "stone" };
+
+    /* ---------------- terrain ---------------- */
+    const hash = (x, z) => { const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453; return s - Math.floor(s); };
+    const noise = (x, z) => {
+      const x0 = Math.floor(x), z0 = Math.floor(z), tx = x - x0, tz = z - z0;
+      const sx = tx * tx * (3 - 2 * tx), sz = tz * tz * (3 - 2 * tz);
+      const a = hash(x0, z0), b = hash(x0 + 1, z0), c = hash(x0, z0 + 1), d = hash(x0 + 1, z0 + 1);
+      return a + (b - a) * sx + (c - a) * sz + (a - b - c + d) * sx * sz;
+    };
+    const typeFor = (h) => h <= WATER ? "water" : h === WATER + 1 ? "sand" : h >= 7 ? "snow" : h >= 6 ? "stone" : "grass";
+    const topOf = (c) => c.type === "water" ? WATER + 0.8 : c.h;
+
+    const grid = [];
+    for (let x = 0; x < SIZE; x++) for (let z = 0; z < SIZE; z++) {
+      const n = noise(x * 0.17, z * 0.17) * 0.7 + noise(x * 0.5 + 40, z * 0.5 + 9) * 0.3;
+      const island = 1 - Math.hypot(x + 0.5 - HALF, z + 0.5 - HALF) / HALF;
+      const h = clamp(Math.round(n * 6 + island * 4 - 1), 0, MAX_H - 1);
+      const inner = x > 1 && z > 1 && x < SIZE - 2 && z < SIZE - 2;
+      grid.push({ x, z, h, type: typeFor(h), tree: inner && typeFor(h) === "grass" && hash(x + 3, z + 7) > 0.85, d: 0 });
+    }
+    const order = grid.slice();
+    const at = (x, z) => x >= 0 && z >= 0 && x < SIZE && z < SIZE ? grid[x * SIZE + z] : null;
+
+    const cats = [
+      { cx: HALF + 2, cz: HALF - 3, r: 2.2, v: 0.35, p: 0, fur: "fur1" },
+      { cx: HALF - 4, cz: HALF + 2, r: 1.6, v: 0.28, p: 2.5, fur: "fur2" },
+    ];
+    const catPos = (c, t) => { const a = t * c.v + c.p; return [c.cx + Math.cos(a) * c.r, c.cz + Math.sin(a * 0.8) * c.r]; };
+
+    /* ---------------- camera & lighting ---------------- */
+    const HOME = { yaw: -0.6, pitch: 0.5, zoom: 1 };
+    const cam = { ...HOME }, goal = { ...HOME };
+    const view = { w: 0, h: 0, s: 24, sin: 0, cos: 1 };
+    let time = 0, lastNow = 0, lastInput = 0, sortedYaw = NaN, hover = null;
+    let daylight = 1, sunX = 0, sunY = 1, K = [1, 1, 1], cache = {};
+
+    const P = (x, z, y) => {
+      const dx = x - HALF, dz = z - HALF, s = view.s * cam.zoom;
+      return {
+        x: view.w / 2 + (dx * view.cos - dz * view.sin) * s,
+        y: view.h * 0.56 + (dx * view.sin + dz * view.cos) * s * cam.pitch - y * s * 0.72,
+      };
     };
 
-    function terrainHeight(x, z) {
-      var wave = Math.sin(x * 0.71) + Math.cos(z * 0.54) + Math.sin((x + z) * 0.33);
-      var hill = Math.max(0, 2.5 - Math.hypot(x - center, z - center) * 0.25);
-      return Math.max(1, Math.min(6, Math.floor(2.2 + wave * 0.62 + hill)));
-    }
+    const light = (now) => {
+      const a = ((now % CYCLE) / CYCLE + 0.2) * Math.PI * 2;
+      sunX = Math.cos(a); sunY = Math.sin(a);
+      daylight = clamp(sunY * 2.5 + 0.5, 0, 1);
+      const amb = 0.35 + daylight * 0.25, diff = 0.15 + daylight * 0.5;
+      const ly = Math.max(sunY, 0) + 0.05, len = Math.hypot(sunX, ly, 0.45);
+      const nx = view.sin > 0 ? 1 : -1, nz = view.cos > 0 ? 1 : -1;
+      K = [amb + diff * ly / len, amb + diff * Math.max(0, nx * sunX / len), amb + diff * Math.max(0, nz * 0.45 / len)];
+      cache = {};
+    };
+    const rgb = (c) => `rgb(${c[0] | 0},${c[1] | 0},${c[2] | 0})`;
+    const lerp3 = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+    const lit = ([r, g, b], k) => {
+      const n = 1 - daylight;
+      return rgb([r * k * (1 - n * 0.4) + n * 6, g * k * (1 - n * 0.35) + n * 12, b * k * (1 - n * 0.2) + n * 30]);
+    };
+    const col = (name, face) => cache[name + face] || (cache[name + face] = lit(RGB[name], K[face]));
 
-    function makeWorld() {
-      for (var x = 0; x < size; x += 1) {
-        for (var z = 0; z < size; z += 1) {
-          var height = terrainHeight(x, z);
-          var water = height < 2 || (x < 3 && z > 11);
-          var column = {
-            x: x,
-            z: z,
-            height: water ? 0.72 : height,
-            type: water ? "water" : height === 1 ? "sand" : height > 4 ? "stone" : "grass",
-            tree: false,
-          };
-
-          if (!water && x > 2 && x < size - 3 && z > 2 && z < size - 3 &&
-            ((x * 13 + z * 7) % 19 === 0)) {
-            column.tree = true;
-          }
-          columns.push(column);
-        }
-      }
-    }
-
-    function projection(x, z, y) {
-      var dx = x - center;
-      var dz = z - center;
-      var cosine = Math.cos(camera.yaw);
-      var sine = Math.sin(camera.yaw);
-      var rotatedX = dx * cosine - dz * sine;
-      var rotatedZ = dx * sine + dz * cosine;
-      var scale = view.scale * camera.zoom;
-      return {
-        x: view.width / 2 + rotatedX * scale,
-        y: view.height * 0.58 + rotatedZ * scale * camera.pitch - y * scale * 0.72,
-        depth: rotatedZ,
-      };
-    }
-
-    function polygon(points, fill, stroke) {
-      ctx.beginPath();
-      ctx.moveTo(points[0].x, points[0].y);
-      for (var i = 1; i < points.length; i += 1) ctx.lineTo(points[i].x, points[i].y);
-      ctx.closePath();
+    /* ---------------- primitives ---------------- */
+    const edge = () => { ctx.strokeStyle = EDGE; ctx.lineWidth = 0.6; };
+    const quad = (a, b, c, d, fill) => {
       ctx.fillStyle = fill;
-      ctx.fill();
-      if (stroke) {
-        ctx.strokeStyle = stroke;
-        ctx.lineWidth = 0.7;
-        ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(c.x, c.y); ctx.lineTo(d.x, d.y);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+    };
+    // Only the two camera-facing sides are drawn; yx/yz let neighbours cull hidden lower parts.
+    const sides = (x0, z0, x1, z1, y1, yx, yz, name) => {
+      const xs = view.sin > 0 ? x1 : x0, zs = view.cos > 0 ? z1 : z0;
+      if (yx < y1) quad(P(xs, z0, y1), P(xs, z1, y1), P(xs, z1, yx), P(xs, z0, yx), col(name, 1));
+      if (yz < y1) quad(P(x0, zs, y1), P(x1, zs, y1), P(x1, zs, yz), P(x0, zs, yz), col(name, 2));
+    };
+    const top = (x0, z0, x1, z1, y, name) =>
+      quad(P(x0, z0, y), P(x1, z0, y), P(x1, z1, y), P(x0, z1, y), col(name, 0));
+    const block = (x0, z0, x1, z1, y0, y1, name) => { sides(x0, z0, x1, z1, y1, y0, y0, name); top(x0, z0, x1, z1, y1, name); };
+
+    /* ---------------- scene ---------------- */
+    const drawColumn = (c) => {
+      const y1 = topOf(c), sub = SUBSOIL[c.type];
+      const nx = at(view.sin > 0 ? c.x + 1 : c.x - 1, c.z), nz = at(c.x, view.cos > 0 ? c.z + 1 : c.z - 1);
+      const yx = nx ? Math.min(y1, topOf(nx)) : 0, yz = nz ? Math.min(y1, topOf(nz)) : 0;
+      if (sub) {
+        sides(c.x, c.z, c.x + 1, c.z + 1, y1 - 1, yx, yz, sub);
+        sides(c.x, c.z, c.x + 1, c.z + 1, y1, Math.max(yx, y1 - 1), Math.max(yz, y1 - 1), c.type);
+      } else sides(c.x, c.z, c.x + 1, c.z + 1, y1, yx, yz, c.type);
+      top(c.x, c.z, c.x + 1, c.z + 1, y1, c.type);
+
+      if (c.type === "water" && hash(c.z, c.x) > 0.55) {
+        const w = 0.5 + Math.sin(time * 1.6 + c.x * 1.3 + c.z * 0.7) * 0.25;
+        const a = P(c.x + 0.2, c.z + w, y1), b = P(c.x + 0.8, c.z + w, y1);
+        ctx.strokeStyle = `rgba(255,255,255,${0.1 + daylight * 0.3})`; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+        edge();
       }
-    }
+    };
 
-    function drawCube(x, z, bottom, top, type) {
-      var colors = palette[type];
-      var topA = projection(x, z, top);
-      var topB = projection(x + 1, z, top);
-      var topC = projection(x + 1, z + 1, top);
-      var topD = projection(x, z + 1, top);
-      var bottomC = projection(x + 1, z + 1, bottom);
-      var bottomD = projection(x, z + 1, bottom);
-      var edge = dark ? "rgba(4, 16, 20, 0.42)" : "rgba(31, 52, 48, 0.24)";
+    const drawTree = ({ x, z, h }) => {
+      sides(x + 0.35, z + 0.35, x + 0.65, z + 0.65, h + 1.5, h, h, "trunk");
+      block(x - 0.4, z - 0.4, x + 1.4, z + 1.4, h + 1.5, h + 2.5, "leafDark");
+      block(x + 0.1, z + 0.1, x + 0.9, z + 0.9, h + 2.5, h + 3.3, "leaf");
+    };
 
-      polygon([topD, topC, bottomC, bottomD], colors.right, edge);
-      polygon([topA, topD, bottomD, projection(x, z, bottom)], colors.left, edge);
-      polygon([topA, topB, topC, topD], colors.top, edge);
-
-      if (type === "water") {
-        ctx.strokeStyle = dark ? "rgba(190, 240, 230, 0.34)" : "rgba(255, 255, 255, 0.42)";
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(topA.x + 4, topA.y - 1);
-        ctx.lineTo(topC.x - 4, topC.y - 1);
-        ctx.stroke();
+    const drawCat = (c) => {
+      const [x, z] = c.pos, [fx, fz] = c.dir;
+      const y = c.y + Math.abs(Math.sin(time * 6 + c.p)) * 0.05, hx = x + fx * 0.45, hz = z + fz * 0.45;
+      block(x - 0.3, z - 0.3, x + 0.3, z + 0.3, y, y + 0.42, c.fur);
+      block(hx - 0.22, hz - 0.22, hx + 0.22, hz + 0.22, y + 0.3, y + 0.7, c.fur);
+      for (const s of [-1, 1]) {
+        const ex = hx - fz * s * 0.13, ez = hz + fx * s * 0.13;
+        block(ex - 0.06, ez - 0.06, ex + 0.06, ez + 0.06, y + 0.7, y + 0.86, c.fur);
       }
-    }
+      const t0 = P(x - fx * 0.3, z - fz * 0.3, y + 0.3), t1 = P(x - fx * 0.7, z - fz * 0.7, y + 0.35), t2 = P(x - fx * 0.75, z - fz * 0.75, y + 0.8);
+      ctx.strokeStyle = col(c.fur, 1); ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(t0.x, t0.y); ctx.quadraticCurveTo(t1.x, t1.y, t2.x, t2.y); ctx.stroke();
+      edge();
+    };
 
-    function drawSmallCube(x, z, bottom, width, depth, height, colors) {
-      var x0 = x - width / 2;
-      var x1 = x + width / 2;
-      var z0 = z - depth / 2;
-      var z1 = z + depth / 2;
-      var topA = projection(x0, z0, bottom + height);
-      var topB = projection(x1, z0, bottom + height);
-      var topC = projection(x1, z1, bottom + height);
-      var topD = projection(x0, z1, bottom + height);
-      var bottomA = projection(x0, z0, bottom);
-      var bottomC = projection(x1, z1, bottom);
-      var bottomD = projection(x0, z1, bottom);
-      var edge = dark ? "rgba(4, 16, 20, 0.38)" : "rgba(31, 52, 48, 0.2)";
+    const drawSky = () => {
+      const dusk = Math.max(0, 1 - Math.abs(sunY) * 3) * 0.7;
+      const g = ctx.createLinearGradient(0, 0, 0, view.h);
+      g.addColorStop(0, rgb(lerp3([6, 12, 30], [110, 170, 205], daylight)));
+      g.addColorStop(0.55, rgb(lerp3(lerp3([16, 30, 52], [180, 210, 205], daylight), [230, 140, 90], dusk)));
+      g.addColorStop(1, rgb(lerp3([20, 40, 48], [214, 200, 160], daylight)));
+      ctx.fillStyle = g; ctx.fillRect(0, 0, view.w, view.h);
 
-      polygon([topD, topC, bottomC, bottomD], colors.right, edge);
-      polygon([topA, topD, bottomD, bottomA], colors.left, edge);
-      polygon([topA, topB, topC, topD], colors.top, edge);
-    }
-
-    function groundHeight(x, z) {
-      var columnX = Math.max(0, Math.min(size - 1, Math.floor(x)));
-      var columnZ = Math.max(0, Math.min(size - 1, Math.floor(z)));
-      return columns[columnX * size + columnZ].height;
-    }
-
-    function catPosition(animal, seconds) {
-      var angle = seconds * animal.speed + animal.phase;
-      var x = animal.x + Math.cos(angle) * animal.radius;
-      var z = animal.z + Math.sin(angle * 0.83) * animal.radius;
-      return { x: x, z: z, ground: groundHeight(x, z), walking: Math.abs(Math.cos(angle * 3)) };
-    }
-
-    function drawCat(animal, seconds) {
-      var position = catPosition(animal, seconds);
-      var bob = position.walking * 0.045;
-      var ground = position.ground;
-      var x = position.x;
-      var z = position.z;
-
-      drawSmallCube(x, z, ground + 0.12 + bob, 0.7, 0.95, 0.48, animal.colors);
-      drawSmallCube(x, z - 0.25, ground + 0.58 + bob, 0.58, 0.58, 0.46, animal.colors);
-
-      var leftEar = projection(x - 0.2, z - 0.42, ground + 1.04 + bob);
-      var centerEar = projection(x - 0.08, z - 0.42, ground + 1.29 + bob);
-      var rightEar = projection(x + 0.08, z - 0.42, ground + 1.04 + bob);
-      polygon([leftEar, centerEar, rightEar], animal.colors.top, dark ? "rgba(4, 16, 20, 0.35)" : "rgba(31, 52, 48, 0.18)");
-
-      var face = projection(x, z - 0.57, ground + 0.83 + bob);
-      ctx.fillStyle = dark ? "#172024" : "#493d36";
-      ctx.fillRect(face.x - 4, face.y, 2, 2);
-      ctx.fillRect(face.x + 2, face.y, 2, 2);
-
-      ctx.strokeStyle = animal.colors.right;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(projection(x + 0.3, z + 0.3, ground + 0.42 + bob).x, projection(x + 0.3, z + 0.3, ground + 0.42 + bob).y);
-      ctx.quadraticCurveTo(
-        projection(x + 0.62, z + 0.42, ground + 0.68 + bob).x,
-        projection(x + 0.62, z + 0.42, ground + 0.68 + bob).y,
-        projection(x + 0.65, z + 0.08, ground + 0.76 + bob).x,
-        projection(x + 0.65, z + 0.08, ground + 0.76 + bob).y
-      );
-      ctx.stroke();
-    }
-
-    function drawSky() {
-      var daylight = (Math.sin(phase * Math.PI * 2) + 1) / 2;
-      var gradient = ctx.createLinearGradient(0, 0, 0, view.height);
-      gradient.addColorStop(0, mixColor("#07151e", "#9cc5c4", daylight));
-      gradient.addColorStop(0.58, mixColor("#12333b", "#c5d6bd", daylight));
-      gradient.addColorStop(1, mixColor("#1a332f", "#d8c99f", daylight));
-      ctx.fillStyle = gradient;
-      ctx.fillRect(0, 0, view.width, view.height);
-
-      var celestialX = view.width * 0.5 + Math.cos(phase * Math.PI * 2) * view.width * 0.36;
-      var celestialY = view.height * 0.2 - Math.sin(phase * Math.PI * 2) * view.height * 0.12;
-      ctx.globalAlpha = 0.28 + daylight * 0.55;
-      ctx.fillStyle = mixColor("#d5e5db", "#ffe1a6", daylight);
-      ctx.fillRect(celestialX - 4, celestialY - 4, 8, 8);
-      ctx.fillRect(celestialX - 7, celestialY - 1, 14, 2);
-      ctx.fillRect(celestialX - 1, celestialY - 7, 2, 14);
-      ctx.globalAlpha = 1;
-
-      ctx.fillStyle = mixColor("#0f262a", "#688e85", daylight);
-      ctx.globalAlpha = 0.32 + (1 - daylight) * 0.36;
-      ctx.beginPath();
-      ctx.moveTo(0, view.height * 0.62);
-      for (var x = 0; x <= view.width; x += 32) {
-        ctx.lineTo(x, view.height * 0.55 + Math.sin(x * 0.008) * 24);
-      }
-      ctx.lineTo(view.width, view.height);
-      ctx.lineTo(0, view.height);
-      ctx.closePath();
-      ctx.fill();
-      ctx.globalAlpha = 1;
-
-      ctx.globalAlpha = 0.08 + daylight * 0.26;
-      ctx.fillStyle = "#fff8d8";
-      ctx.fillRect(view.width * 0.08, view.height * 0.25, 48, 5);
-      ctx.fillRect(view.width * 0.11, view.height * 0.23, 25, 6);
-      ctx.fillRect(view.width * 0.15, view.height * 0.27, 34, 4);
-      ctx.globalAlpha = 1;
-
-      if (phaseLabel) phaseLabel.textContent = daylight > 0.42 ? "DAY" : "NIGHT";
-    }
-
-    function mixColor(from, to, amount) {
-      var start = from.match(/[a-f\d]{2}/gi).map(function (value) { return parseInt(value, 16); });
-      var end = to.match(/[a-f\d]{2}/gi).map(function (value) { return parseInt(value, 16); });
-      return "rgb(" + start.map(function (value, index) {
-        return Math.round(value + (end[index] - value) * amount);
-      }).join(",") + ")";
-    }
-
-    function drawSelection(column) {
-      if (!column) return;
-      var y = column.height + (column.tree ? 3 : 0);
-      var a = projection(column.x, column.z, y + 0.02);
-      var b = projection(column.x + 1, column.z, y + 0.02);
-      var c = projection(column.x + 1, column.z + 1, y + 0.02);
-      var d = projection(column.x, column.z + 1, y + 0.02);
-      polygon([a, b, c, d], "rgba(244, 211, 119, 0.12)", "rgba(255, 224, 139, 0.78)");
-    }
-
-    function drawWorld(seconds) {
-      var items = [];
-      columns.forEach(function (column) {
-        items.push({ depth: projection(column.x + 0.5, column.z + 0.5, 0).depth, draw: function () {
-          drawCube(column.x, column.z, 0, column.height, column.type);
-        }});
-
-        if (column.tree) {
-          items.push({ depth: projection(column.x + 0.5, column.z + 0.5, column.height).depth + 0.01, draw: function () {
-            drawCube(column.x, column.z, column.height, column.height + 2.1, "trunk");
-            drawCube(column.x, column.z, column.height + 2.1, column.height + 3.1, "leaves");
-            drawCube(column.x - 0.55, column.z, column.height + 1.6, column.height + 2.5, "leaves");
-            drawCube(column.x + 0.55, column.z, column.height + 1.6, column.height + 2.5, "leaves");
-          }});
-        }
-      });
-      animals.forEach(function (animal) {
-        var position = catPosition(animal, seconds);
-        items.push({ depth: projection(position.x, position.z, position.ground).depth + 0.02, draw: function () {
-          drawCat(animal, seconds);
-        }});
-      });
-      items.sort(function (a, b) { return a.depth - b.depth; });
-      items.forEach(function (item) { item.draw(); });
-      drawSelection(hover);
-    }
-
-    function resize() {
-      var rect = canvas.getBoundingClientRect();
-      view.width = rect.width;
-      view.height = rect.height;
-      view.dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      view.scale = Math.max(15, Math.min(view.width, view.height) / 23);
-      canvas.width = Math.floor(view.width * view.dpr);
-      canvas.height = Math.floor(view.height * view.dpr);
-      render();
-    }
-
-    function render(now) {
-      if (!reducedMotion && typeof now === "number") {
-        elapsed = now / 1000;
-        phase = (0.22 + (now % cycleDuration) / cycleDuration) % 1;
-      }
-      ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
-      ctx.clearRect(0, 0, view.width, view.height);
-      drawSky();
-      drawWorld(elapsed);
-    }
-
-    function pick(clientX, clientY) {
-      var closest = null;
-      var closestDistance = Infinity;
-      columns.forEach(function (column) {
-        var point = projection(column.x + 0.5, column.z + 0.5, column.height + (column.tree ? 3 : 0));
-        var distance = Math.hypot(point.x - clientX, point.y - clientY);
-        if (distance < closestDistance && distance < view.scale * 1.15) {
-          closest = column;
-          closestDistance = distance;
-        }
-      });
-      return closest;
-    }
-
-    canvas.addEventListener("pointerdown", function (event) {
-      pointer.down = true;
-      pointer.moved = false;
-      pointer.x = event.clientX;
-      pointer.y = event.clientY;
-      pointer.lastX = event.clientX;
-      pointer.lastY = event.clientY;
-      canvas.setPointerCapture(event.pointerId);
-    });
-
-    canvas.addEventListener("pointermove", function (event) {
-      hover = pick(event.clientX, event.clientY);
-      if (!pointer.down) {
-        render();
-        return;
-      }
-      var deltaX = event.clientX - pointer.lastX;
-      var deltaY = event.clientY - pointer.lastY;
-      if (Math.abs(event.clientX - pointer.x) + Math.abs(event.clientY - pointer.y) > 5) {
-        pointer.moved = true;
-      }
-      camera.yaw += deltaX * 0.009;
-      pointer.lastX = event.clientX;
-      pointer.lastY = event.clientY;
-      if (Math.abs(deltaY) > 0) camera.zoom = Math.max(0.72, Math.min(1.45, camera.zoom - deltaY * 0.001));
-      render();
-    });
-
-    canvas.addEventListener("pointerup", function (event) {
-      if (!pointer.moved) {
-        var column = pick(event.clientX, event.clientY);
-        if (column) {
-          if (event.shiftKey) {
-            column.height = Math.max(column.type === "water" ? 0.72 : 1, column.height - 1);
-          } else if (column.type !== "water") {
-            column.height = Math.min(8, column.height + 1);
-          }
-          render();
+      if (daylight < 0.6) {
+        ctx.fillStyle = "#fff";
+        for (let i = 0; i < 90; i++) {
+          ctx.globalAlpha = (0.6 - daylight) * (0.4 + 0.6 * Math.abs(Math.sin(time * 2 + i)));
+          ctx.fillRect(hash(i, 1) * view.w, hash(i, 2) * view.h * 0.55, 1.5, 1.5);
         }
       }
-      pointer.down = false;
-      canvas.releasePointerCapture(event.pointerId);
-    });
+      const orb = (a, size, color, alpha) => {
+        const x = view.w / 2 + Math.cos(a) * view.w * 0.42, y = view.h * 0.5 - Math.sin(a) * view.h * 0.45;
+        ctx.fillStyle = color;
+        ctx.globalAlpha = alpha * 0.25; ctx.fillRect(x - size, y - size, size * 2, size * 2);
+        ctx.globalAlpha = alpha; ctx.fillRect(x - size / 2, y - size / 2, size, size);
+      };
+      const a = Math.atan2(sunY, sunX);
+      orb(a, 16, "#ffe6a8", 0.4 + daylight * 0.6);
+      orb(a + Math.PI, 11, "#e8eef4", 0.9 - daylight * 0.6);
 
-    canvas.addEventListener("pointercancel", function () { pointer.down = false; });
-    canvas.addEventListener("wheel", function (event) {
-      event.preventDefault();
-      camera.zoom = Math.max(0.72, Math.min(1.45, camera.zoom - event.deltaY * 0.001));
-      render();
+      ctx.fillStyle = rgb(lerp3([40, 50, 80], [255, 250, 235], daylight)); ctx.globalAlpha = 0.45;
+      for (let i = 0; i < 6; i++) {
+        const s = 14 + hash(i, 5) * 20, cx = ((hash(i, 3) * view.w + time * (6 + i * 2)) % (view.w + 200)) - 100;
+        const cy = view.h * (0.06 + hash(i, 4) * 0.3);
+        ctx.fillRect(cx, cy, s * 3, s * 0.5); ctx.fillRect(cx + s * 0.6, cy - s * 0.4, s * 1.6, s * 0.5);
+      }
+      ctx.fillStyle = rgb(lerp3([10, 22, 34], [92, 132, 120], daylight)); ctx.globalAlpha = 0.5;
+      ctx.beginPath(); ctx.moveTo(0, view.h);
+      for (let x = 0; x <= view.w + 24; x += 24) ctx.lineTo(x, view.h * (0.5 + noise(x * 0.004 + 3, 0) * 0.12));
+      ctx.lineTo(view.w, view.h); ctx.fill(); ctx.globalAlpha = 1;
+
+      if (label) label.textContent = sunY > 0.2 ? "DAY" : sunY < -0.2 ? "NIGHT" : sunX > 0 ? "DAWN" : "DUSK";
+    };
+
+    const drawWorld = () => {
+      for (const c of cats) {
+        const [x, z] = catPos(c, time), [x2, z2] = catPos(c, time + 0.1), l = Math.hypot(x2 - x, z2 - z) || 1;
+        c.pos = [x, z]; c.dir = [(x2 - x) / l, (z2 - z) / l];
+        c.cell = at(clamp(Math.floor(x), 0, SIZE - 1), clamp(Math.floor(z), 0, SIZE - 1)); c.y = topOf(c.cell);
+      }
+      edge();
+      for (const c of order) {
+        drawColumn(c);
+        if (c.tree) drawTree(c);
+        for (const cat of cats) if (cat.cell === c) drawCat(cat);
+      }
+      if (hover) {
+        const { x, z } = hover, y = topOf(hover) + 0.02;
+        ctx.strokeStyle = "rgba(255,224,139,.85)"; ctx.lineWidth = 1.5;
+        quad(P(x, z, y), P(x + 1, z, y), P(x + 1, z + 1, y), P(x, z + 1, y), "rgba(255,224,139,.18)");
+      }
+    };
+
+    /* ---------------- picking & editing ---------------- */
+    const inQuad = (px, py, q) => {
+      let s = 0;
+      for (let i = 0; i < 4; i++) {
+        const a = q[i], b = q[(i + 1) % 4], cr = (b.x - a.x) * (py - a.y) - (b.y - a.y) * (px - a.x);
+        s |= cr > 0 ? 1 : cr < 0 ? 2 : 0;
+      }
+      return s !== 3;
+    };
+    const pick = (px, py) => {
+      for (let i = order.length - 1; i >= 0; i--) {
+        const c = order[i], y = topOf(c), xs = view.sin > 0 ? c.x + 1 : c.x, zs = view.cos > 0 ? c.z + 1 : c.z;
+        if (inQuad(px, py, [P(c.x, c.z, y), P(c.x + 1, c.z, y), P(c.x + 1, c.z + 1, y), P(c.x, c.z + 1, y)]) ||
+          inQuad(px, py, [P(xs, c.z, y), P(xs, c.z + 1, y), P(xs, c.z + 1, 0), P(xs, c.z, 0)]) ||
+          inQuad(px, py, [P(c.x, zs, y), P(c.x + 1, zs, y), P(c.x + 1, zs, 0), P(c.x, zs, 0)])) return c;
+      }
+      return null;
+    };
+    const edit = (c, dir) => {
+      if (c.type === "water") { if (dir < 0) return; c.h = WATER; }
+      c.h = clamp(c.h + dir, 0, MAX_H - 1); c.type = typeFor(c.h);
+      if (c.type !== "grass") c.tree = false;
+    };
+
+    /* ---------------- input ---------------- */
+    const ptr = { down: false, moved: false, x: 0, y: 0, sx: 0, sy: 0 };
+    const kick = () => { lastInput = performance.now(); if (reduced) requestAnimationFrame(loop); };
+
+    canvas.addEventListener("pointerdown", (e) => {
+      Object.assign(ptr, { down: true, moved: false, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY });
+      canvas.setPointerCapture(e.pointerId);
+    });
+    canvas.addEventListener("pointermove", (e) => {
+      if (ptr.down) {
+        goal.yaw += (e.clientX - ptr.x) * 0.008;
+        goal.pitch = clamp(goal.pitch - (e.clientY - ptr.y) * 0.003, 0.3, 0.75);
+        ptr.x = e.clientX; ptr.y = e.clientY;
+        if (Math.hypot(e.clientX - ptr.sx, e.clientY - ptr.sy) > 4) ptr.moved = true;
+      } else hover = pick(e.clientX, e.clientY);
+      kick();
+    });
+    canvas.addEventListener("pointerup", (e) => {
+      ptr.down = false;
+      if (!ptr.moved) { const c = pick(e.clientX, e.clientY); if (c) edit(c, e.shiftKey || e.button === 2 ? -1 : 1); }
+      kick();
+    });
+    canvas.addEventListener("pointercancel", () => { ptr.down = false; });
+    canvas.addEventListener("pointerleave", () => { hover = null; kick(); });
+    canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+    canvas.addEventListener("wheel", (e) => {
+      e.preventDefault(); goal.zoom = clamp(goal.zoom - e.deltaY * 0.001, 0.7, 1.6); kick();
     }, { passive: false });
 
-    window.addEventListener("keydown", function (event) {
-      var key = event.key.toLowerCase();
-      var changed = true;
-      if (key === "arrowleft" || key === "a") camera.yaw -= 0.12;
-      else if (key === "arrowright" || key === "d") camera.yaw += 0.12;
-      else if (key === "arrowup" || key === "w") camera.pitch = Math.min(0.7, camera.pitch + 0.04);
-      else if (key === "arrowdown" || key === "s") camera.pitch = Math.max(0.28, camera.pitch - 0.04);
-      else if (key === "+" || key === "=") camera.zoom = Math.min(1.45, camera.zoom + 0.08);
-      else if (key === "-" || key === "_") camera.zoom = Math.max(0.72, camera.zoom - 0.08);
-      else if (key === "r") {
-        camera.yaw = -0.58;
-        camera.pitch = 0.48;
-        camera.zoom = 1;
-      } else changed = false;
+    const KEYS = {
+      a: [-0.15, 0, 0], arrowleft: [-0.15, 0, 0], d: [0.15, 0, 0], arrowright: [0.15, 0, 0],
+      w: [0, 0.05, 0], arrowup: [0, 0.05, 0], s: [0, -0.05, 0], arrowdown: [0, -0.05, 0],
+      "+": [0, 0, 0.1], "=": [0, 0, 0.1], "-": [0, 0, -0.1],
+    };
+    addEventListener("keydown", (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const k = e.key.toLowerCase(), step = KEYS[k];
+      if (k === "r") Object.assign(goal, HOME);
+      else if (step) {
+        goal.yaw += step[0];
+        goal.pitch = clamp(goal.pitch + step[1], 0.3, 0.75);
+        goal.zoom = clamp(goal.zoom + step[2], 0.7, 1.6);
+      } else return;
+      e.preventDefault(); kick();
+    });
 
-      if (changed) {
-        event.preventDefault();
-        render();
+    /* ---------------- loop ---------------- */
+    const loop = (now) => {
+      const dt = Math.min(0.05, (now - lastNow) / 1000) || 0; lastNow = now;
+      if (!reduced) {
+        time = now / 1000;
+        if (!ptr.down && now - lastInput > 4000) goal.yaw += dt * 0.04;
       }
-    });
+      const k = reduced ? 1 : Math.min(1, dt * 8);
+      for (const key in cam) cam[key] += (goal[key] - cam[key]) * k;
+      view.sin = Math.sin(cam.yaw); view.cos = Math.cos(cam.yaw);
+      if (Math.abs(cam.yaw - sortedYaw) > 1e-3) {
+        sortedYaw = cam.yaw;
+        for (const c of grid) c.d = (c.x + 0.5 - HALF) * view.sin + (c.z + 0.5 - HALF) * view.cos;
+        order.sort((a, b) => a.d - b.d);
+      }
+      light(reduced ? 0 : now);
+      drawSky();
+      drawWorld();
+      if (!reduced) requestAnimationFrame(loop);
+    };
 
-    function animate(now) {
-      render(now);
-      frame = requestAnimationFrame(animate);
-    }
+    const resize = () => {
+      const dpr = Math.min(devicePixelRatio || 1, 1.5);
+      view.w = innerWidth; view.h = innerHeight;
+      view.s = clamp(Math.min(view.w, view.h) / (SIZE * 1.15), 12, 40);
+      canvas.width = view.w * dpr | 0; canvas.height = view.h * dpr | 0;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      kick();
+    };
 
-    document.addEventListener("visibilitychange", function () {
-      if (document.hidden) cancelAnimationFrame(frame);
-      else if (!reducedMotion) frame = requestAnimationFrame(animate);
-    });
-
-    makeWorld();
-    window.addEventListener("resize", resize);
+    addEventListener("resize", resize);
     resize();
-    if (!reducedMotion) frame = requestAnimationFrame(animate);
+    if (!reduced) requestAnimationFrame(loop);
   })();
 </script>
