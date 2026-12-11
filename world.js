@@ -113,6 +113,17 @@
   const particles = [];
   let shooting = null;
 
+  /* Gizli sırlar */
+  const SECRETS = 5;
+  const secrets = new Set();
+  let padrosMode = false, eclipse = 0, edgeHold = 0, radioJumps = [], moonPos = { x: -99, y: -99 };
+  const TOWER_COIN = { x: 485, y: GROUND - 84, got: false };
+  // Kale duvarı ve kulesi üstüne çıkılabilir (tek yönlü platformlar).
+  const PLATFORMS = [
+    { x1: 448, x2: 478, y: GROUND - 33 },
+    { x1: 478, x2: 492, y: GROUND - 52 },
+  ];
+
   /* Oyuncu */
   const player = { x: 44, y: GROUND, vx: 0, vy: 0, ground: true, face: 1, walk: 0 };
   const keys = { left: false, right: false };
@@ -328,8 +339,17 @@
     ctx.beginPath(); ctx.arc(mx, my, 15, 0, 7); ctx.fill();
     ctx.globalAlpha = 1;
     const saveCam = camX; camX = 0;
-    disc(mx, my, 9, "#efe3cc", "#d4c5aa");
+    disc(mx, my, 9, eclipse > 0 ? "#b3583e" : "#efe3cc", eclipse > 0 ? "#8a3a2a" : "#d4c5aa");
     rect(mx - 4, my - 3, 2, 2, "#d4c5aa"); rect(mx + 1, my + 3, 3, 2, "#d4c5aa");
+    if (eclipse > 0) {
+      // Dünya'nın yuvarlak gölgesi ayın üstünden geçer.
+      eclipse = Math.max(0, eclipse - 0.016 / 6);
+      const sx = mx + 30 - (1 - eclipse) * 60;
+      ctx.save(); ctx.beginPath(); ctx.arc(mx, my, 9.5, 0, 7); ctx.clip();
+      ctx.globalAlpha = 0.85; disc(Math.round(sx), my, 12, "#120c0a");
+      ctx.restore(); ctx.globalAlpha = 1;
+    }
+    moonPos = { x: mx, y: my };
     camX = saveCam;
     // kayan yıldız
     if (!reduced && !shooting && Math.random() < 0.0025) shooting = { x: Math.random() * viewW, y: 10 + Math.random() * 40, t: 0 };
@@ -377,6 +397,41 @@
     hudVisits.textContent = `keşif ${visited.size}/${STATIONS.length}`;
   }
 
+  const hudSecrets = $("[data-hud-secrets]");
+  function secret(id, msg) {
+    if (secrets.has(id)) return;
+    secrets.add(id);
+    hudSecrets.hidden = false;
+    hudSecrets.textContent = `✦ ${secrets.size}/${SECRETS}`;
+    burst(player.x, player.y - 14, "#c6a0f6", 14);
+    const tail = secrets.size === SECRETS ? " · Bütün sırları buldun. Saygılar." : "";
+    say(`✦ Sır ${secrets.size}/${SECRETS}: ${msg}${tail}`, 7000);
+  }
+
+  // Kodla çalınan kısa bir hicaz ezgisi (WebAudio, kare dalga).
+  function playHicaz() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    const ac = new AC();
+    const D = 293.66, r = (n) => D * Math.pow(2, n / 12);
+    // re mi♭ fa♯ sol la si♭ do re: hicaz dizisi
+    const notes = [0, 1, 4, 5, 7, 5, 4, 1, 0, -2, 0, 1, 4, 1, 0, 0];
+    const lens = [1, 1, 1, 1, 2, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 2];
+    let t = ac.currentTime + 0.05;
+    notes.forEach((n, i) => {
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.type = "square"; o.frequency.value = r(n);
+      const len = lens[i] * 0.16;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.045, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + len * 0.95);
+      o.connect(g).connect(ac.destination);
+      o.start(t); o.stop(t + len);
+      t += len;
+    });
+    setTimeout(() => ac.close(), (t - ac.currentTime + 0.3) * 1000);
+  }
+
   function burst(x, y, color, n = 8) {
     for (let i = 0; i < n; i++) {
       const a = (i / n) * 6.28;
@@ -387,7 +442,7 @@
   let active = null, endNoted = false;
   function update(dt) {
     let dir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
-    let speed = SPEED;
+    let speed = padrosMode ? SPEED * 1.6 : SPEED;
     if (dir !== 0) target = targetId = null;
     else if (target !== null) {
       const d = target - player.x;
@@ -398,14 +453,45 @@
     if (dir) { player.face = dir; if (!moved) { moved = true; hint.classList.add("gone"); } }
     if (jumpQueued && player.ground) {
       player.vy = -JUMP; player.ground = false;
+      if (active && active.id === "pmusic") {
+        const now = time;
+        radioJumps = radioJumps.filter((t) => now - t < 2.5).concat(now);
+        if (radioJumps.length >= 3 && !secrets.has("radio")) {
+          playHicaz();
+          secret("radio", "Radyo çaldı: kodla bestelenmiş bir hicaz.");
+        }
+      }
       if (!moved) { moved = true; hint.classList.add("gone"); }
     }
     jumpQueued = false;
     player.vy += GRAVITY * dt;
     player.x = Math.max(10, Math.min(WORLD - 10, player.x + player.vx * dt));
+    const prevY = player.y;
     player.y += player.vy * dt;
+    if (player.vy >= 0) {
+      for (const p of PLATFORMS) {
+        if (player.x > p.x1 - 3 && player.x < p.x2 + 3 && prevY <= p.y + 0.5 && player.y >= p.y) {
+          player.y = p.y; player.vy = 0; player.ground = true;
+        }
+      }
+    }
+    if (player.ground && player.y < GROUND && player.vy === 0) {
+      const on = PLATFORMS.some((p) => Math.abs(player.y - p.y) < 0.6 && player.x > p.x1 - 3 && player.x < p.x2 + 3);
+      if (!on) player.ground = false;
+    }
+    if (padrosMode && player.vx && Math.random() < 0.5) {
+      particles.push({ x: player.x - player.face * 6, y: player.y - 8 - Math.random() * 10, vx: -player.face * 10, vy: -8, life: 0.5, color: Math.random() < 0.5 ? C.accent : C.gold });
+    }
+    // Dünyanın başında ısrar etmek
+    edgeHold = player.x <= 11 && keys.left ? edgeHold + dt : 0;
+    if (edgeHold > 1.6) secret("edge", "Daha ötesi yok. Aristoteles de evrenin sonlu olduğunu, dışında yer bile olmadığını söylerdi.");
+    if (!TOWER_COIN.got && Math.abs(player.x - TOWER_COIN.x) < 9 && TOWER_COIN.y > player.y - 26 && TOWER_COIN.y < player.y + 2) {
+      TOWER_COIN.got = true;
+      burst(TOWER_COIN.x, TOWER_COIN.y, "#c6a0f6", 14);
+      secret("tower", "Kale fethedildi. PWG'de de her şey böyle tek bir kuleyle başlar.");
+    }
     if (player.y >= GROUND) {
-      if (!player.ground && player.vy > 120) burst(player.x, GROUND - 1, "#5a4a3e", 6);
+      if (player.vy > 120) burst(player.x, GROUND - 1, "#5a4a3e", 6);
       player.y = GROUND; player.vy = 0; player.ground = true;
     }
     player.walk = player.vx && player.ground ? player.walk + dt * Math.abs(player.vx) / 9 : 0;
@@ -480,6 +566,12 @@
       rect(c.x - w / 2, cy - 3, w, 6, C.gold);
       if (w > 2) rect(c.x - w / 2 + 1, cy - 2, 1, 4, "#fff0b8");
     }
+    if (!TOWER_COIN.got) {
+      const w = Math.max(1, Math.round(Math.abs(Math.cos(time * 5)) * 5));
+      const cy = TOWER_COIN.y + Math.round(Math.sin(time * 3) * 1.5);
+      rect(TOWER_COIN.x - w / 2, cy - 3, w, 6, "#c6a0f6");
+      if (w > 2) rect(TOWER_COIN.x - w / 2 + 1, cy - 2, 1, 4, "#f1e6ff");
+    }
     // oyuncu
     const air = GROUND - player.y;
     ctx.globalAlpha = Math.max(0.12, 0.45 - air / 90);
@@ -487,7 +579,14 @@
     ctx.globalAlpha = 1;
     const legs = !player.ground ? LEGS.jump : player.vx ? (Math.floor(player.walk) % 2 ? LEGS.a : LEGS.b) : LEGS.stand;
     const bobY = player.vx && player.ground && Math.floor(player.walk) % 2 ? -1 : 0;
+    if (padrosMode) {
+      for (let i = 0; i < 6; i++) {
+        const fl = Math.round(Math.sin(time * 14 + i * 0.9) * (player.vx ? 1.5 : 0.5));
+        rect(player.x - player.face * (4 + i * 2) - 1, player.y - 14 + bobY + i + fl, 2, 9 - i, C.accent);
+      }
+    }
     drawSprite(BODY, player.x - 8, player.y - 24 + bobY, player.face);
+    if (padrosMode) { rect(player.x - 4, player.y - 27 + bobY, 8, 2, C.gold); rect(player.x - 4, player.y - 29 + bobY, 2, 2, C.gold); rect(player.x - 1, player.y - 30 + bobY, 2, 3, C.gold); rect(player.x + 2, player.y - 29 + bobY, 2, 2, C.gold); }
     drawSprite(legs, player.x - 8, player.y - 6, player.face);
     for (const p of particles) {
       ctx.globalAlpha = Math.min(1, p.life * 2);
@@ -502,9 +601,19 @@
   const stage = $("[data-stage]");
   const inView = () => { const r = stage.getBoundingClientRect(); return r.bottom > 40 && r.top < innerHeight - 40; };
   const typing = (e) => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
+  const KONAMI = ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowRight", "ArrowLeft", "ArrowRight", "KeyB", "KeyA"];
+  let konami = 0;
   addEventListener("keydown", (e) => {
     if (root.classList.contains("plain") || typing(e) || e.metaKey || e.ctrlKey || e.altKey) return;
     const code = e.code;
+    konami = code === KONAMI[konami] ? konami + 1 : code === KONAMI[0] ? 1 : 0;
+    if (konami === KONAMI.length) {
+      konami = 0;
+      padrosMode = !padrosMode;
+      if (padrosMode) secret("konami", "Padros modu: pelerin, taç ve biraz daha hız.");
+      else say("Padros modu kapandı.");
+    }
+    if (code === "ArrowDown") e.preventDefault();
     if (code === "ArrowLeft" || code === "KeyA") { keys.left = true; e.preventDefault(); }
     else if (code === "ArrowRight" || code === "KeyD") { keys.right = true; e.preventDefault(); }
     else if ((code === "Space" || code === "ArrowUp" || code === "KeyW") && inView() && e.target.tagName !== "BUTTON" && e.target.tagName !== "A") {
@@ -527,7 +636,14 @@
 
   canvas.addEventListener("click", (e) => {
     const r = canvas.getBoundingClientRect();
-    const wx = ((e.clientX - r.left) / r.width) * viewW + camX;
+    const lx = ((e.clientX - r.left) / r.width) * viewW;
+    const ly = ((e.clientY - r.top) / r.height) * (H + offY) - offY;
+    if (Math.hypot(lx - moonPos.x, ly - moonPos.y) < 14) {
+      if (eclipse <= 0) eclipse = 1;
+      secret("moon", "Ay tutulması. Aristoteles, Dünya'nın yuvarlak olduğunu ayın üstüne düşen bu kavisli gölgeden çıkardı.");
+      return;
+    }
+    const wx = lx + camX;
     const hit = STATIONS.find((s) => Math.abs(s.x - wx) < 30);
     target = hit ? hit.x : Math.max(10, Math.min(WORLD - 10, wx));
     targetId = hit ? hit.id : null;
@@ -570,4 +686,5 @@
   hud();
   camX = 0;
   start();
+  console.log("%c✦ padros", "color:#e5484d;font:bold 16px monospace", "\nKaynağa bakan bulur: bu dünyada 5 sır var. İpucu: kuleler tırmanmak, ay ise bakmak içindir.");
 })();
