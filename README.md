@@ -1,6 +1,6 @@
 # alihankarakus.com
 
-Padros'un (Alihan Karakuş) kişisel sitesi: yürüyerek gezilen küçük bir piksel dünya.
+Padros'un (Alihan Adrian Karakuş) kişisel sitesi: yürüyerek gezilen küçük bir piksel dünya.
 Her durak bir bölüm açar: hakkımda, PWG, KozMO, pmusic, destek, iletişim.
 
 - Derleme adımı ve bağımlılık yok: `index.html`, `site.css`, `world.js`, `assets/`.
