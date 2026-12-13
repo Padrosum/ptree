@@ -51,7 +51,7 @@
   const ctx = canvas && canvas.getContext("2d");
   if (!ctx) return;
 
-  const H = 180, GROUND = 150, WORLD = 1735;
+  const H = 180, GROUND = 150, WORLD = 1950;
   const SPEED = 78, RUN = 210, GRAVITY = 640, JUMP = 228;
   const C = {
     accent: "#e5484d", gold: "#f2c14e", ink: "#f2ede6", faint: "#7f766c",
@@ -97,14 +97,15 @@
     { id: "pwg", x: 470, label: "PWG", top: 66, draw: drawCastle },
     { id: "kozmo", x: 690, label: "KozMO", top: 80, draw: drawPlanet },
     { id: "maganda", x: 905, label: "Maganda", top: 52, draw: drawMoto },
-    { id: "pmusic", x: 1120, label: "pmusic", top: 58, draw: drawRadio },
-    { id: "support", x: 1335, label: "destek", top: 54, draw: drawCafe },
-    { id: "contact", x: 1545, label: "iletişim", top: 52, draw: drawMailbox },
+    { id: "p3ge", x: 1120, label: "p3ge", top: 70, draw: drawCube },
+    { id: "pmusic", x: 1335, label: "pmusic", top: 58, draw: drawRadio },
+    { id: "support", x: 1550, label: "destek", top: 54, draw: drawCafe },
+    { id: "contact", x: 1760, label: "iletişim", top: 52, draw: drawMailbox },
   ];
   const visited = new Set();
 
   const COINS = [
-    [150, 10], [330, 30], [352, 30], [580, 12], [790, 34], [1225, 18], [1440, 30], [1645, 12],
+    [150, 10], [330, 30], [352, 30], [580, 12], [790, 34], [1010, 18], [1440, 30], [1860, 12],
   ].map(([x, dy], i) => ({ x, y: GROUND - 8 - dy, got: false, i }));
 
   const STARS = Array.from({ length: 140 }, (_, i) => ({
@@ -287,6 +288,34 @@
       rect(x - 22 - ph * 14, GROUND - 14 - ph * 8, 3, 3, "#9a9089");
       ctx.globalAlpha = 1;
     }
+  }
+
+  // p3ge: kaidenin üstünde dönen tel kafes küp; durakta hızlanır ve parlar.
+  function drawCube(x, on) {
+    rect(x - 12, GROUND - 6, 24, 6, C.stoneDark);
+    rect(x - 10, GROUND - 8, 20, 2, C.stone);
+    const cy = GROUND - 36 + Math.round(Math.sin(time * 1.6) * 2);
+    const a = time * (on ? 1.6 : 0.5), b = 0.55;
+    const V = [];
+    for (const i of [-1, 1]) for (const j of [-1, 1]) for (const l of [-1, 1]) {
+      let px = i * 11, py = j * 11, pz = l * 11;
+      const x1 = px * Math.cos(a) - pz * Math.sin(a), z1 = px * Math.sin(a) + pz * Math.cos(a);
+      const y2 = py * Math.cos(b) - z1 * Math.sin(b), z2 = py * Math.sin(b) + z1 * Math.cos(b);
+      const f = 70 / (70 + z2);
+      V.push([x + x1 * f, cy + y2 * f, z2]);
+    }
+    const line = (p, q, c) => {
+      const n = Math.max(Math.abs(q[0] - p[0]), Math.abs(q[1] - p[1])) | 0;
+      for (let t = 0; t <= n; t++) rect(p[0] + (q[0] - p[0]) * t / n, p[1] + (q[1] - p[1]) * t / n, 1, 1, c);
+    };
+    if (on) { ctx.globalAlpha = 0.18; rect(x - 26, GROUND + 1, 52, 3, C.accent); ctx.globalAlpha = 1; }
+    for (let i = 0; i < 8; i++) for (const m of [1, 2, 4]) {
+      const j = i ^ m;
+      if (j < i) continue;
+      const back = V[i][2] + V[j][2] > 0;
+      line(V[i], V[j], back ? "#5a4f48" : on ? C.accent : "#c9bfb4");
+    }
+    for (const v of V) if (v[2] <= 0) rect(v[0] - 1, v[1] - 1, 2, 2, on ? C.gold : C.ink);
   }
 
   function drawCafe(x, on) {
@@ -704,9 +733,13 @@
     showPanel(id);
   }
   for (const c of chips) c.addEventListener("click", () => goTo(c.dataset.go));
-  toast.addEventListener("click", (e) => {
+  // Bildirimdeki ve paneldeki [data-goto] bağlantıları durağa yürütür; düz görünümde normal çapa.
+  document.addEventListener("click", (e) => {
     const a = e.target.closest("[data-goto]");
-    if (a) { e.preventDefault(); goTo(a.dataset.goto); }
+    if (!a || root.classList.contains("plain")) return;
+    e.preventDefault();
+    goTo(a.dataset.goto);
+    stage.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
   });
 
   /* ───────── Döngü ───────── */
