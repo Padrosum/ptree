@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Padros — Alihan Adrian Karakuş</title>
-  <meta name="description" content="Padros'un küçük dünyası: hakkımda, PWG, KozMO, pmusic, destek ve iletişim. Yürüyerek gez.">
+  <meta name="description" content="Padros'un küçük dünyası: hakkımda, PWG, KozMO, Maganda Motoriçe, pmusic, destek ve iletişim. Yürüyerek gez.">
   <meta name="author" content="Alihan Adrian Karakuş">
   <meta property="og:title" content="Padros — Alihan Adrian Karakuş">
   <meta property="og:description" content="Aristotelesçi · Özgür Yazılımcı · Felsefeci. Yürüyerek gezilen küçük bir kişisel site.">
@@ -37,7 +37,7 @@
     <canvas data-world aria-label="Padros'un dünyası. Sağa ve sola yürüyerek durakları gez; her durak aşağıda bir bölüm açar." role="img"></canvas>
     <div class="hud mono" aria-live="polite">
       <span data-hud-coins>◆ 0/8</span>
-      <span data-hud-visits>keşif 0/6</span>
+      <span data-hud-visits>keşif 0/7</span>
       <span data-hud-secrets hidden>✦ 0/5</span>
     </div>
     <div class="toast mono" data-toast hidden></div>
@@ -52,6 +52,7 @@
     <button type="button" data-go="about">Hakkımda</button>
     <button type="button" data-go="pwg">PWG</button>
     <button type="button" data-go="kozmo">KozMO</button>
+    <button type="button" data-go="maganda">Maganda</button>
     <button type="button" data-go="pmusic">pmusic</button>
     <button type="button" data-go="support">Destek</button>
     <button type="button" data-go="contact">İletişim</button>
@@ -129,9 +130,29 @@
       </p>
     </section>
 
+    <!-- Maganda Motoriçe -->
+    <section class="panel" data-panel="maganda" id="maganda">
+      <p class="kicker mono">IV · Oyun · <span lang="en">JavaScript, three.js, Blender</span></p>
+      <h2>Maganda Motoriçe</h2>
+      <p class="lead">Tarayıcıda, telefonda da oynanan 3B motosiklet oyunu. Dağlarla göl arasındaki vadide maganda trafiğiyle dolu bir şehir seni bekliyor.</p>
+      <figure class="shot">
+        <img src="assets/maganda.webp" alt="Maganda Motoriçe: alacakaranlıkta şehir yolunda dört motorcu, arkada ışıklı binalar" width="1100" height="619" loading="lazy">
+      </figure>
+      <ul class="features">
+        <li>Garajda altı motor; ön kaldırma, kaza ve ragdoll.</li>
+        <li>Alt neonlu maganda arabalar sarıda basıp geçer, yeşilde kornaya asılır.</li>
+        <li>Motordan in, şehri yürüyerek gez; kirlenen motoru köpükle yıka.</li>
+        <li>Çay ocaklı seyir terasları, "Ben divayım" diyen yayalar, Şovelye Kedi.</li>
+      </ul>
+      <p class="links">
+        <a class="btn primary" href="https://padrosum.uk/maganda-m/">Tarayıcıda oyna</a>
+        <a class="btn" href="https://github.com/Padrosum/maganda-m">Kaynak kod</a>
+      </p>
+    </section>
+
     <!-- pmusic -->
     <section class="panel" data-panel="pmusic" id="pmusic">
-      <p class="kicker mono">IV · Araç · Rust (ve Go)</p>
+      <p class="kicker mono">V · Araç · Rust (ve Go)</p>
       <h2>pmusic</h2>
       <p class="lead">Terminalde çalışan, klavyeyle yönetilen hafif bir yerel müzik çalar. Hesap, bulut ya da internet istemez.</p>
       <figure class="shot">
@@ -151,7 +172,7 @@
 
     <!-- Destek -->
     <section class="panel" data-panel="support" id="destek">
-      <p class="kicker mono">V · Destek</p>
+      <p class="kicker mono">VI · Destek</p>
       <h2>Geliştiriciye destek ol</h2>
       <p class="lead">Yazdığım her şey özgür ve ücretsiz. İşime yaradı dersen bir kahve, yeni bir sürümü biraz daha yaklaştırır.</p>
       <a class="coffee" href="https://buymeacoffee.com/padrosum">
@@ -166,7 +187,7 @@
 
     <!-- İletişim -->
     <section class="panel" data-panel="contact" id="iletisim">
-      <p class="kicker mono">VI · İletişim</p>
+      <p class="kicker mono">VII · İletişim</p>
       <h2>Bir mektup bırak</h2>
       <p class="lead">Bir fikir, hata raporu ya da sohbet için yazabilirsin.</p>
       <ul class="contact">

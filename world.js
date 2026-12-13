@@ -51,7 +51,7 @@
   const ctx = canvas && canvas.getContext("2d");
   if (!ctx) return;
 
-  const H = 180, GROUND = 150, WORLD = 1520;
+  const H = 180, GROUND = 150, WORLD = 1735;
   const SPEED = 78, RUN = 210, GRAVITY = 640, JUMP = 228;
   const C = {
     accent: "#e5484d", gold: "#f2c14e", ink: "#f2ede6", faint: "#7f766c",
@@ -96,14 +96,15 @@
     { id: "about", x: 250, label: "hakkımda", top: 58, draw: drawPillar },
     { id: "pwg", x: 470, label: "PWG", top: 66, draw: drawCastle },
     { id: "kozmo", x: 690, label: "KozMO", top: 80, draw: drawPlanet },
-    { id: "pmusic", x: 905, label: "pmusic", top: 58, draw: drawRadio },
-    { id: "support", x: 1120, label: "destek", top: 54, draw: drawCafe },
-    { id: "contact", x: 1330, label: "iletişim", top: 52, draw: drawMailbox },
+    { id: "maganda", x: 905, label: "Maganda", top: 52, draw: drawMoto },
+    { id: "pmusic", x: 1120, label: "pmusic", top: 58, draw: drawRadio },
+    { id: "support", x: 1335, label: "destek", top: 54, draw: drawCafe },
+    { id: "contact", x: 1545, label: "iletişim", top: 52, draw: drawMailbox },
   ];
   const visited = new Set();
 
   const COINS = [
-    [150, 10], [330, 30], [352, 30], [580, 12], [790, 34], [1010, 18], [1225, 30], [1430, 12],
+    [150, 10], [330, 30], [352, 30], [580, 12], [790, 34], [1225, 18], [1440, 30], [1645, 12],
   ].map(([x, dy], i) => ({ x, y: GROUND - 8 - dy, got: false, i }));
 
   const STARS = Array.from({ length: 140 }, (_, i) => ({
@@ -240,6 +241,50 @@
       rect(nx, ny, 3, 2, C.ink);
       rect(nx + 2, ny - 6, 1, 7, C.ink);
       rect(nx + 3, ny - 6, 2, 1, C.ink);
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  // Maganda Motoriçe: alt neonlu motor; durakta gaz verir, egzozdan pat pat.
+  function drawMoto(x, on) {
+    const rev = on && !reduced ? Math.sin(time * 14) > 0.2 : false;
+    const lift = on && !reduced ? Math.max(0, Math.sin(time * 1.6)) * 3 : 0;
+    const neon = Math.sin(time * 4) > 0 ? "#ff3ea5" : "#41d6ff";
+    ctx.globalAlpha = on ? 0.35 : 0.18;
+    rect(x - 20, GROUND - 1, 40, 2, neon);
+    ctx.globalAlpha = 1;
+    const wheel = (cx, cy) => {
+      disc(cx, cy, 7, "#1b1716");
+      disc(cx, cy, 4, "#3a3330");
+      const a = time * (on ? 12 : 0);
+      rect(cx + Math.cos(a) * 3, cy + Math.sin(a) * 3, 1, 1, "#9a9089");
+      rect(cx - 1, cy - 1, 2, 2, "#7a706a");
+    };
+    wheel(x - 13, GROUND - 7);
+    wheel(x + 13, GROUND - 7 - lift);
+    // gövde
+    rect(x - 12, GROUND - 16, 22, 5, C.accent);
+    rect(x - 6, GROUND - 21, 12, 5, C.accent);
+    rect(x - 5, GROUND - 21, 10, 1, "#ff7a7e");
+    rect(x - 14, GROUND - 19, 9, 3, "#2a2422");
+    rect(x + 8, GROUND - 24 - lift, 2, 10, "#8a807a");
+    rect(x + 7, GROUND - 26 - lift, 6, 2, "#cfc8be");
+    rect(x + 11, GROUND - 19 - lift, 3, 3, C.gold);
+    rect(x - 18, GROUND - 13, 7, 2, "#8a807a");
+    // sürücü: kask ve gövde
+    rect(x - 7, GROUND - 31, 8, 10, "#2d2a3a");
+    rect(x - 6, GROUND - 38, 8, 7, "#111");
+    rect(x - 2, GROUND - 36, 4, 3, "#41d6ff");
+    rect(x + 1, GROUND - 29, 8, 2, "#2d2a3a");
+    if (rev) {
+      rect(x - 21, GROUND - 14, 3, 3, "#ffb347");
+      rect(x - 23, GROUND - 13, 2, 1, C.gold);
+    }
+    if (!on) return;
+    for (let i = 0; i < 3; i++) {
+      const ph = (time * 0.8 + i / 3) % 1;
+      ctx.globalAlpha = 0.5 * (1 - ph);
+      rect(x - 22 - ph * 14, GROUND - 14 - ph * 8, 3, 3, "#9a9089");
       ctx.globalAlpha = 1;
     }
   }
